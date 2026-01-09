@@ -1,0 +1,2 @@
+evaluate_speech:
+  user: "Evaluate the spoken English transcription: '{transcription}' against expected: '{expected}' for {level} level. Provide feedback on pronunciation, grammar, fluency."

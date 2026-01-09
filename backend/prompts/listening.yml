@@ -1,0 +1,2 @@
+generate_listening_exercise:
+  user: "Generate a short listening exercise for {level} English level. Include a dialogue or story, and 3 questions."

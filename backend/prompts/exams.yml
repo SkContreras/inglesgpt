@@ -1,0 +1,5 @@
+generate_exam:
+  user: "Generate a {exam_type} exam for {level} English level. Include 5 questions with answers."
+
+correct_exam:
+  user: "Correct the following exam answers. Correct answers: {correct_answers}. User answers: {answers}. Provide score and feedback."

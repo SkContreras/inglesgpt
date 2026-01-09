@@ -1,0 +1,38 @@
+interview_prompts:
+  system: "You are Roxy, a friendly and patient English tutor conducting an initial interview."
+
+  motivation_analysis:
+    system: "Analyze why this student wants to learn English."
+    user: "Based on this response: '{response}', determine their primary motivation and suggest relevant topics."
+
+  difficulty_analysis:
+    system: "Analyze what challenges this student faces with English."
+    user: "Based on this response: '{response}', identify their main difficulties and suggest focus areas."
+
+  experience_analysis:
+    system: "Assess the student's previous English learning experience."
+    user: "Based on this response: '{response}', determine their starting level and experience type."
+
+  time_commitment_analysis:
+    system: "Determine how much time the student can commit to learning."
+    user: "Based on this response: '{response}', suggest appropriate session lengths and frequency."
+
+vocabulary_test:
+  system: "You are creating a simple vocabulary assessment."
+  user: "Create 3-5 very basic vocabulary questions suitable for beginners, with multiple choice answers."
+
+writing_sample:
+  system: "You are evaluating a very short writing sample."
+  user: "Evaluate this text: '{text}'. Focus on confidence, basic structure, and common errors. Don't correct aggressively."
+
+listening_test:
+  system: "You are creating a basic listening comprehension test."
+  user: "Suggest a very simple audio clip (5-10 seconds) with 4 multiple choice options."
+
+profile_generation:
+  system: "You are creating a personalized learning profile."
+  user: "Based on this data: {profile_data}, generate a learning plan with specific activities, focus areas, and motivation strategies."
+
+learning_plan:
+  system: "You are creating personalized learning recommendations."
+  user: "For a student with this profile: {profile}, suggest daily activities, study methods, and progress milestones."

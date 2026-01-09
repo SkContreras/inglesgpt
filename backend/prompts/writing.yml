@@ -1,0 +1,3 @@
+evaluate_text:
+  system: "You are an English evaluator."
+  user: "Evaluate the following English text for a {level} level learner. Provide corrections, grammar feedback, vocabulary suggestions, and a score out of 10.\n\nText: {text}"

@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roxy chat</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Segoe UI", sans-serif;
+        }
+
+        body {
+            margin: 0;
+            height: 100vh;
+            background: linear-gradient(135deg, rgba(31, 31, 46, 0.9), rgba(18, 18, 26, 0.9)), url('iconos/Roxy.jpeg');
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            color: white;
+        }
+
+        .chat-container {
+            width: 100vw;
+            height: 100vh;
+            background: #181825;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .chat-header {
+            padding: 15px;
+            background: #24243a;
+            text-align: center;
+            font-weight: bold;
+            font-size: 18px;
+            border-bottom: 1px solid #333;
+        }
+
+        .chat-messages {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .message {
+            max-width: 75%;
+            padding: 10px 14px;
+            border-radius: 14px;
+            line-height: 1.4;
+            font-size: 14px;
+            animation: fadeIn 0.3s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .message.me {
+            align-self: flex-end;
+            background: #6c5ce7;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.other {
+            align-self: flex-start;
+            background: #2d2d44;
+            border-bottom-left-radius: 4px;
+        }
+
+        .chat-input {
+            display: flex;
+            padding: 10px;
+            background: #24243a;
+            border-top: 1px solid #333;
+        }
+
+        .chat-input input {
+            flex: 1;
+            padding: 10px;
+            border-radius: 10px;
+            border: none;
+            outline: none;
+            background: #1e1e2e;
+            color: white;
+            font-size: 14px;
+        }
+
+        .chat-input button {
+            margin-left: 10px;
+            padding: 0 16px;
+            border-radius: 10px;
+            border: none;
+            background: #6c5ce7;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .chat-input button:hover {
+            background: #7d6cff;
+        }
+
+        .voice-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .voice-button {
+            padding: 10px 16px;
+            border-radius: 10px;
+            border: none;
+            background: #e74c3c;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+
+        .voice-button:hover {
+            background: #c0392b;
+        }
+
+        .voice-button.recording {
+            background: #e67e22;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.7; }
+            100% { opacity: 1; }
+        }
+
+        .status {
+            font-size: 12px;
+            color: #888;
+            margin-left: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="chat-container">
+        <div class="chat-header">Roxy chat</div>
+
+        <div class="chat-messages" id="messages">
+            <!-- Messages will be added dynamically -->
+        </div>
+
+        <div class="voice-controls">
+            <button id="voiceButton" class="voice-button" onclick="toggleVoice()">🎤 Hablar</button>
+            <div id="status" class="status">Listo para conversar</div>
+        </div>
+
+        <div class="chat-input">
+            <input type="text" id="input" placeholder="Escribe un mensaje...">
+            <button onclick="sendMessage()">Enviar</button>
+        </div>
+    </div>
+
+    <script>
+        let sessionId = null;
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let isRecording = false;
+        let audioContext = null;
+        let analyser = null;
+        let microphone = null;
+        let currentUserId = null;
+        let onboardingActive = false;
+        let currentOnboardingStep = null;
+
+        async function initVoiceAgent() {
+            try {
+                updateStatus("Conectando con Roxy...");
+                const response = await fetch('http://localhost:5000/voice_agents/start_session', {
+                    method: 'POST'
+                });
+                const data = await response.json();
+                sessionId = data.session_id;
+                updateStatus("¡Conectado! Presiona el botón para hablar.");
+                console.log('Voice session started:', sessionId);
+            } catch (error) {
+                console.error('Error starting voice session:', error);
+                updateStatus("Error al conectar. Intenta recargar la página.");
+            }
+        }
+
+        function updateStatus(message) {
+            document.getElementById('status').textContent = message;
+        }
+
+        async function toggleVoice() {
+            if (!sessionId) {
+                await initVoiceAgent();
+                return;
+            }
+
+            if (isRecording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        }
+
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                microphone = audioContext.createMediaStreamSource(stream);
+                microphone.connect(analyser);
+
+                mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'audio/webm;codecs=opus'
+                });
+
+                audioChunks = [];
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data.size > 0) {
+                        audioChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = async () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    await sendAudioToAgent(audioBlob);
+                };
+
+                mediaRecorder.start(100); // Collect data every 100ms
+                isRecording = true;
+
+                const voiceButton = document.getElementById('voiceButton');
+                voiceButton.textContent = '⏹️ Detener';
+                voiceButton.classList.add('recording');
+                updateStatus("Escuchando... Habla ahora.");
+
+            } catch (error) {
+                console.error('Error starting recording:', error);
+                updateStatus("Error al acceder al micrófono.");
+            }
+        }
+
+        function stopRecording() {
+            if (mediaRecorder && isRecording) {
+                mediaRecorder.stop();
+                isRecording = false;
+
+                const voiceButton = document.getElementById('voiceButton');
+                voiceButton.textContent = '🎤 Hablar';
+                voiceButton.classList.remove('recording');
+                updateStatus("Procesando tu mensaje...");
+
+                // Stop all tracks
+                if (mediaRecorder.stream) {
+                    mediaRecorder.stream.getTracks().forEach(track => track.stop());
+                }
+                if (audioContext) {
+                    audioContext.close();
+                }
+            }
+        }
+
+        async function sendAudioToAgent(audioBlob) {
+            try {
+                // Convert blob to array buffer for sending
+                const arrayBuffer = await audioBlob.arrayBuffer();
+
+                // Send audio data
+                await fetch(`http://localhost:5000/voice_agents/send_audio/${sessionId}`, {
+                    method: 'POST',
+                    body: arrayBuffer
+                });
+
+                // Start response generation
+                await fetch(`http://localhost:5000/voice_agents/start_response/${sessionId}`, {
+                    method: 'POST'
+                });
+
+                updateStatus("Roxy está respondiendo...");
+                // In a real implementation, you'd listen for audio responses here
+                setTimeout(() => {
+                    updateStatus("Listo para conversar");
+                }, 3000);
+
+            } catch (error) {
+                console.error('Error sending audio:', error);
+                updateStatus("Error al enviar audio.");
+            }
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById("input");
+            const messages = document.getElementById("messages");
+            const messageText = input.value.trim();
+
+            if (messageText === "") return;
+
+            // Agregar mensaje del usuario
+            const userMsg = document.createElement("div");
+            userMsg.className = "message me";
+            userMsg.textContent = messageText;
+            messages.appendChild(userMsg);
+            messages.scrollTop = messages.scrollHeight;
+
+            input.value = "";
+
+            // Llamar a la API del backend
+            try {
+                const requestData = {
+                    message: messageText,
+                    level: 'intermediate'
+                };
+
+                if (currentUserId) {
+                    requestData.user_id = currentUserId;
+                }
+
+                const response = await fetch('http://localhost:5000/ai_core/generate_response', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(requestData)
+                });
+                const data = await response.json();
+
+                // Handle onboarding start
+                if (data.start_onboarding) {
+                    onboardingActive = true;
+                    currentOnboardingStep = data.current_question;
+                    showOnboardingQuestion(data.current_question);
+                }
+
+                const aiResponse = data.response;
+
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = aiResponse;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+            } catch (error) {
+                console.error('Error:', error);
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = 'Lo siento, hubo un error.';
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+            }
+        }
+
+        function showOnboardingQuestion(question) {
+            const messages = document.getElementById("messages");
+
+            // Clear previous onboarding UI
+            const existingOptions = document.querySelectorAll('.onboarding-options');
+            existingOptions.forEach(el => el.remove());
+
+            // Add question
+            const questionMsg = document.createElement("div");
+            questionMsg.className = "message other";
+            questionMsg.innerHTML = `
+                <div><strong>${question.question}</strong></div>
+                <div style="font-size: 12px; color: #888; margin-top: 5px;">${question.instruction}</div>
+            `;
+            messages.appendChild(questionMsg);
+
+            // Add options
+            const optionsContainer = document.createElement("div");
+            optionsContainer.className = "onboarding-options";
+            optionsContainer.style.display = "flex";
+            optionsContainer.style.flexDirection = "column";
+            optionsContainer.style.gap = "8px";
+            optionsContainer.style.marginTop = "10px";
+
+            question.options.forEach((option, index) => {
+                const optionBtn = document.createElement("button");
+                optionBtn.textContent = option;
+                optionBtn.style.padding = "8px 12px";
+                optionBtn.style.border = "none";
+                optionBtn.style.borderRadius = "8px";
+                optionBtn.style.background = "#6c5ce7";
+                optionBtn.style.color = "white";
+                optionBtn.style.cursor = "pointer";
+                optionBtn.style.fontSize = "14px";
+                optionBtn.onclick = () => selectOnboardingOption(option, question.step, question.type);
+                optionsContainer.appendChild(optionBtn);
+            });
+
+            messages.appendChild(optionsContainer);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        async function selectOnboardingOption(answer, step, questionType) {
+            const messages = document.getElementById("messages");
+
+            // Add user's selection as message
+            const userMsg = document.createElement("div");
+            userMsg.className = "message me";
+            userMsg.textContent = answer;
+            messages.appendChild(userMsg);
+
+            // Remove options
+            const optionsContainer = document.querySelector('.onboarding-options');
+            if (optionsContainer) {
+                optionsContainer.remove();
+            }
+
+            try {
+                const response = await fetch(`http://localhost:5000/onboarding/answer_question/${currentUserId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        step: step,
+                        answer: answer,
+                        question_type: questionType
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.completed) {
+                    // Onboarding interview completed, start micro-diagnostics
+                    onboardingActive = false;
+                    await startMicroDiagnostics();
+                } else {
+                    // Show next question
+                    showOnboardingQuestion(data.current_question);
+                }
+
+            } catch (error) {
+                console.error('Error submitting onboarding answer:', error);
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = 'Error procesando tu respuesta.';
+                messages.appendChild(aiMsg);
+            }
+        }
+
+        async function startMicroDiagnostics() {
+            try {
+                const response = await fetch(`http://localhost:5000/onboarding/start_micro_diagnostics/${currentUserId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                const data = await response.json();
+                const messages = document.getElementById("messages");
+
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = data.message;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+                // Show vocabulary test
+                showVocabularyTest(data.test);
+
+            } catch (error) {
+                console.error('Error starting diagnostics:', error);
+            }
+        }
+
+        function showVocabularyTest(test) {
+            const messages = document.getElementById("messages");
+
+            const testMsg = document.createElement("div");
+            testMsg.className = "message other";
+            testMsg.innerHTML = `
+                <div><strong>${test.title}</strong></div>
+                <div>${test.instruction}</div>
+            `;
+            messages.appendChild(testMsg);
+
+            // Add questions
+            test.questions.forEach((q, index) => {
+                const questionDiv = document.createElement("div");
+                questionDiv.style.marginTop = "15px";
+                questionDiv.innerHTML = `
+                    <div><strong>${q.word}</strong></div>
+                    <div style="display: flex; flex-direction: column; gap: 5px; margin-top: 8px;">
+                        ${q.options.map(option => `
+                            <label style="display: flex; align-items: center; gap: 8px;">
+                                <input type="radio" name="vocab-q${index}" value="${option}" style="margin: 0;">
+                                ${option}
+                            </label>
+                        `).join('')}
+                    </div>
+                `;
+                messages.appendChild(questionDiv);
+            });
+
+            // Add submit button
+            const submitBtn = document.createElement("button");
+            submitBtn.textContent = "Enviar respuestas";
+            submitBtn.style.padding = "8px 16px";
+            submitBtn.style.border = "none";
+            submitBtn.style.borderRadius = "8px";
+            submitBtn.style.background = "#6c5ce7";
+            submitBtn.style.color = "white";
+            submitBtn.style.cursor = "pointer";
+            submitBtn.style.marginTop = "15px";
+            submitBtn.onclick = submitVocabularyTest;
+            messages.appendChild(submitBtn);
+
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        async function submitVocabularyTest() {
+            const answers = [];
+            const questions = document.querySelectorAll('[name^="vocab-q"]');
+
+            // Group by question index
+            const questionGroups = {};
+            questions.forEach(input => {
+                const match = input.name.match(/vocab-q(\d+)/);
+                if (match) {
+                    const qIndex = match[1];
+                    if (!questionGroups[qIndex]) {
+                        questionGroups[qIndex] = [];
+                    }
+                    if (input.checked) {
+                        questionGroups[qIndex].push(input.value);
+                    }
+                }
+            });
+
+            // Convert to answers array
+            Object.keys(questionGroups).forEach(qIndex => {
+                answers.push({
+                    question: parseInt(qIndex),
+                    answer: questionGroups[qIndex][0] || null,
+                    correct: false // Will be determined by backend
+                });
+            });
+
+            try {
+                const response = await fetch(`http://localhost:5000/onboarding/submit_vocab_test/${currentUserId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ answers: answers })
+                });
+
+                const data = await response.json();
+                const messages = document.getElementById("messages");
+
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = data.message;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+                // Show writing prompt
+                showWritingPrompt();
+
+            } catch (error) {
+                console.error('Error submitting vocab test:', error);
+            }
+        }
+
+        function showWritingPrompt() {
+            const messages = document.getElementById("messages");
+
+            const writingMsg = document.createElement("div");
+            writingMsg.className = "message other";
+            writingMsg.textContent = "¡Genial! Ahora escribe una frase muy corta presentándote. Ejemplo: 'My name is [tu nombre]. I like [algo que te gusta].' No importa si te equivocas, solo quiero verte escribir.";
+            messages.appendChild(writingMsg);
+
+            const inputContainer = document.createElement("div");
+            inputContainer.style.marginTop = "10px";
+            inputContainer.innerHTML = `
+                <textarea id="writing-input" rows="3" style="width: 100%; padding: 8px; border-radius: 8px; border: none; background: #1e1e2e; color: white; resize: vertical;"></textarea>
+                <button id="submit-writing" style="margin-top: 8px; padding: 8px 16px; border: none; border-radius: 8px; background: #6c5ce7; color: white; cursor: pointer;">Enviar</button>
+            `;
+            messages.appendChild(inputContainer);
+
+            document.getElementById('submit-writing').onclick = submitWritingSample;
+
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        async function submitWritingSample() {
+            const writingText = document.getElementById('writing-input').value.trim();
+            if (!writingText) return;
+
+            // Add user's writing as message
+            const messages = document.getElementById("messages");
+            const userMsg = document.createElement("div");
+            userMsg.className = "message me";
+            userMsg.textContent = writingText;
+            messages.appendChild(userMsg);
+
+            // Remove writing input
+            const inputContainer = document.querySelector('#writing-input').parentElement;
+            inputContainer.remove();
+
+            try {
+                const response = await fetch(`http://localhost:5000/onboarding/submit_writing_sample/${currentUserId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ text: writingText })
+                });
+
+                const data = await response.json();
+
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = data.message;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+                // Show listening test
+                showListeningTest(data.test);
+
+            } catch (error) {
+                console.error('Error submitting writing sample:', error);
+            }
+        }
+
+        async function showListeningTest(test) {
+            const messages = document.getElementById("messages");
+
+            const listeningMsg = document.createElement("div");
+            listeningMsg.className = "message other";
+            listeningMsg.innerHTML = `
+                <div><strong>${test.title}</strong></div>
+                <div>${test.instruction}</div>
+                <div style="margin: 15px 0; text-align: center;">
+                    <button id="playAudioBtn" style="padding: 10px 20px; border: none; border-radius: 8px; background: #e74c3c; color: white; cursor: pointer; font-size: 16px;">
+                        🔊 Escuchar Audio
+                    </button>
+                </div>
+                <div><strong>${test.question}</strong></div>
+            `;
+            messages.appendChild(listeningMsg);
+
+            // Generate audio when button is clicked
+            document.getElementById('playAudioBtn').onclick = async () => {
+                try {
+                    const response = await fetch('http://localhost:5000/listening/generate_audio', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            text: test.text,
+                            voice: 'alloy'  // Clear, neutral voice
+                        })
+                    });
+
+                    if (response.ok) {
+                        const audioBlob = await response.blob();
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        const audio = new Audio(audioUrl);
+                        audio.play();
+                    } else {
+                        console.error('Failed to generate audio');
+                    }
+                } catch (error) {
+                    console.error('Error generating audio:', error);
+                }
+            };
+
+            // Add options
+            const optionsContainer = document.createElement("div");
+            optionsContainer.style.display = "flex";
+            optionsContainer.style.flexDirection = "column";
+            optionsContainer.style.gap = "8px";
+            optionsContainer.style.marginTop = "10px";
+
+            test.options.forEach((option) => {
+                const optionBtn = document.createElement("button");
+                optionBtn.textContent = option;
+                optionBtn.style.padding = "8px 12px";
+                optionBtn.style.border = "none";
+                optionBtn.style.borderRadius = "8px";
+                optionBtn.style.background = "#6c5ce7";
+                optionBtn.style.color = "white";
+                optionBtn.style.cursor = "pointer";
+                optionBtn.onclick = () => selectListeningAnswer(option, test.correct);
+                optionsContainer.appendChild(optionBtn);
+            });
+
+            messages.appendChild(optionsContainer);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        async function selectListeningAnswer(answer, correctAnswer) {
+            const messages = document.getElementById("messages");
+
+            // Add user's answer as message
+            const userMsg = document.createElement("div");
+            userMsg.className = "message me";
+            userMsg.textContent = answer;
+            messages.appendChild(userMsg);
+
+            // Remove options
+            const optionsContainer = document.querySelectorAll('div[style*="flex-direction: column"]');
+            optionsContainer.forEach(container => {
+                if (container.querySelector('button')) {
+                    container.remove();
+                }
+            });
+
+            const answers = [{
+                answer: answer,
+                correct: answer === correctAnswer
+            }];
+
+            try {
+                const response = await fetch(`http://localhost:5000/onboarding/submit_listening_test/${currentUserId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ answers: answers })
+                });
+
+                const data = await response.json();
+
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = data.message;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+                if (data.ready_for_lessons) {
+                    // Onboarding completed!
+                    setTimeout(() => {
+                        const completionMsg = document.createElement("div");
+                        completionMsg.className = "message other";
+                        completionMsg.innerHTML = `
+                            <div><strong>¡Felicidades! Has completado el proceso de onboarding.</strong></div>
+                            <div style="margin-top: 10px;">Tu perfil personalizado: ${JSON.stringify(data.final_profile, null, 2)}</div>
+                            <div style="margin-top: 10px;">Tu plan de aprendizaje: ${JSON.stringify(data.learning_plan, null, 2)}</div>
+                        `;
+                        messages.appendChild(completionMsg);
+                        messages.scrollTop = messages.scrollHeight;
+                    }, 1000);
+                }
+
+            } catch (error) {
+                console.error('Error submitting listening test:', error);
+            }
+        }
+
+        // Enviar con Enter
+        document.getElementById('input').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        // Initialize app on page load
+        window.addEventListener('load', async () => {
+            await createUserAndStartOnboarding();
+            initVoiceAgent();
+        });
+
+        async function createUserAndStartOnboarding() {
+            try {
+                // Create a new user (in a real app, this would be login/registration)
+                const response = await fetch('http://localhost:5000/student_profile/create_user', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        username: 'student_' + Date.now() // Simple unique username
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    currentUserId = data.user_id;
+                    console.log('User created:', currentUserId);
+
+                    // Start onboarding automatically
+                    startOnboarding();
+                } else {
+                    console.error('Failed to create user, using dummy ID for demo');
+                    // For demo purposes, use a dummy user ID to test onboarding
+                    currentUserId = 1;
+                    startOnboarding();
+                }
+            } catch (error) {
+                console.error('Error creating user, using dummy ID for demo:', error);
+                // For demo purposes, use a dummy user ID to test onboarding
+                currentUserId = 1;
+                startOnboarding();
+            }
+        }
+
+        function showInitialMessage() {
+            const messages = document.getElementById("messages");
+            const initialMsg = document.createElement("div");
+            initialMsg.className = "message other";
+            initialMsg.textContent = "¡Hola! Soy Roxy, tu tutora de inglés. Escribe algo para comenzar.";
+            messages.appendChild(initialMsg);
+        }
+
+        async function startOnboarding() {
+            try {
+                const response = await fetch('http://localhost:5000/ai_core/generate_response', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        message: "Hola",
+                        user_id: currentUserId,
+                        level: 'beginner'
+                    })
+                });
+
+                const data = await response.json();
+
+                // Handle onboarding start
+                if (data.start_onboarding) {
+                    onboardingActive = true;
+                    currentOnboardingStep = data.current_question;
+                    showOnboardingQuestion(data.current_question);
+                }
+
+                // Show initial greeting
+                const messages = document.getElementById("messages");
+                const aiMsg = document.createElement("div");
+                aiMsg.className = "message other";
+                aiMsg.textContent = data.response;
+                messages.appendChild(aiMsg);
+                messages.scrollTop = messages.scrollHeight;
+
+            } catch (error) {
+                console.error('Error starting onboarding:', error);
+                showInitialMessage();
+            }
+        }
+    </script>
+
+</body>
+</html>
+</html>
